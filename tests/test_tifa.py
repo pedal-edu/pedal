@@ -249,6 +249,31 @@ unit_tests = {
         ['def x()->int:\n    return "Wrong"\nx()', [], ['multiple_return_types']],
     'annotated_returns_list_int':
         ['def x()->[int]:\n    return [1,2,3]\nx().append(4)', ['multiple_return_types', 'incompatible_types'], []],
+    'annotated_missing_return':
+        ['def x() -> str:\n    print("hello")\nx()', [], ['multiple_return_types']],
+    'annotated_nested_partial_return':
+        ['def x(a) -> str:\n    if a > 0:\n        return "yes"\n    elif a < 0:\n        return "no"\nprint(x(0))',
+         [], ['multiple_return_types']],
+    'annotated_return_both_branches':
+        ['def x(a) -> int:\n    if a:\n        return 1\n    else:\n        return 2\nprint(x(True))',
+         ['multiple_return_types'], []],
+    'annotated_return_fallback':
+        ['def x(a) -> int:\n    if a:\n        return 1\n    return 2\nprint(x(True))', ['multiple_return_types'], []],
+    'annotated_return_or_raise':
+        ['def x(a) -> int:\n    if a:\n        return 1\n    else:\n        raise ValueError()\nprint(x(True))',
+         ['multiple_return_types'], []],
+    'annotated_return_in_infinite_loop':
+        ['def x(a) -> int:\n    while True:\n        if a:\n            return 1\nprint(x(True))',
+         ['multiple_return_types'], []],
+    'annotated_loop_can_break':
+        ['def x(a) -> int:\n    while True:\n        if a:\n            return 1\n        break\nprint(x(False))',
+         [], ['multiple_return_types']],
+    'annotated_generator':
+        ['def x() -> "Iterator[int]":\n    yield 1\nprint(x())', ['multiple_return_types'], []],
+    'annotated_implicit_none_allowed':
+        ['def x(a) -> None:\n    if a:\n        return\nx(False)', ['multiple_return_types'], []],
+    'unannotated_partial_return':
+        ['def x(a):\n    if a:\n        return 1\nprint(x(False))', ['multiple_return_types'], []],
 
     'append_to_empty_list':
         ['a = []\na.append(1)\nprint(a)', ['initialization_problem', 'unused_variable'], []],
@@ -1496,16 +1521,17 @@ def foo(a: int) -> int:
     if a > 0:
         return 5
 
-print(foo(5))
+print(foo(5) + 1)
 print(foo(-5))
 """)
         tifa = pedal.tifa.Tifa()
         result = tifa.process_code(main_program, filename="student.py")
-        if result.error:
-            raise result.error
         self.assertIsNone(result.error)
-        self.assertFalse(result.issues)
-        print(tifa.analysis.variables)
+        self.assertEqual(set(result.issues), {'multiple_return_types'})
+        issue, = result.issues['multiple_return_types']
+        self.assertEqual(issue.location.line, 2)
+        self.assertIn('None', issue.message)
+        self.assertIn('an integer', issue.message)
 
     # Known failure: TIFA reports `type_changes` for a function annotated `-> int`
     # that returns `None` on one branch, instead of accepting the explicit None.

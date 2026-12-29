@@ -45,10 +45,14 @@ class multiple_return_types(TifaFeedback):
     message_template = ("Your function returned {actual} on line {location.line:line}, "
                         "even though you defined it to return {expected}. "
                         "Your function should return values consistently.")
-    justification = ("TIFA visited a function definition with multiple returns "
-                     "that unequal types.")
+    justification = "A possible return value does not match the function's return annotation."
 
-    def __init__(self, location, expected, actual, **kwargs):
+    def __init__(self, location, expected, actual, implicit=False, **kwargs):
+        if implicit:
+            kwargs.setdefault('title', 'Missing Return')
+            kwargs.setdefault('message_template',
+                              "The function defined on line {location.line:line} can reach the end "
+                              "without returning {expected}. When that happens, Python returns None.")
         super().__init__(location=location, expected=expected,
                          actual=actual, **kwargs)
 
