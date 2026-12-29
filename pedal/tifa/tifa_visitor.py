@@ -39,6 +39,35 @@ from pedal.tifa.feedbacks import (action_after_return, return_outside_function,
 from pedal.utilities.system import IS_AT_LEAST_PYTHON_38, IS_SKULPT
 
 
+def _contains_node(nodes, kinds, stop_at):
+    """Look for a yield or break without counting one belonging to a nested function or loop."""
+    for node in nodes:
+        if isinstance(node, kinds):
+            return True
+        if not isinstance(node, stop_at) and _contains_node(ast.iter_child_nodes(node), kinds, stop_at):
+            return True
+    return False
+
+
+def _block_exits(statements):
+    """A path can end without setting *return, for example by raising an exception."""
+    for statement in statements:
+        if isinstance(statement, (ast.Return, ast.Raise)):
+            return True
+        if isinstance(statement, ast.If):
+            if is_constant_node(statement.test):
+                branch = statement.body if get_constant_value(statement.test) else statement.orelse
+                if _block_exits(branch):
+                    return True
+            elif _block_exits(statement.body) and _block_exits(statement.orelse):
+                return True
+        elif isinstance(statement, ast.While) and is_constant_node(statement.test):
+            if (get_constant_value(statement.test)
+                    and not _contains_node(statement.body, ast.Break, (ast.For, ast.While))):
+                return True
+    return False
+
+
 class Tifa(TifaCore, ast.NodeVisitor):
     """
     TIFA subclass for traversing an AST and finding common issues.
@@ -683,8 +712,12 @@ class Tifa(TifaCore, ast.NodeVisitor):
         named_parameters = args.kwonlyargs
         named_defaults = [self.visit(d) if d is not None else AnyType() for d in args.kw_defaults]
         expected_returns = self.evaluate_type(node.returns) if not is_lambda and node.returns else None
+        check_implicit_return = (expected_returns is not None
+                                 and not isinstance(expected_returns, ImpossibleType)
+                                 and not is_subtype(NoneType(), expected_returns))
 
         def definition(tifa, function, callee_name, arguments, named_arguments, call_position):
+            nonlocal check_implicit_return
             function_scope = NewScope(self, definitions_scope)
             with function_scope:
                 # Process arguments
@@ -726,21 +759,22 @@ class Tifa(TifaCore, ast.NodeVisitor):
                     return self.visit(node.body)
 
                 self.visit_statements(node.body)
-                return_state = self.find_variable_scope("*return")
-                return_value = NoneType()
-                # TODO: Figure out if we are not returning something when we should
-                # If the pseudo variable exists, we load it and get its type
-                if return_state.exists and return_state.in_scope:
-                    return_state = self.load_variable("*return", call_position)
-                    return_value = return_state.type
-                    if expected_returns:
-                        # TODO: Check that the maybe status is not present, unless
-                        # the expected return type is None, in which case it's fine.
-                        if not is_subtype(return_value, expected_returns):
-                            self._issue(multiple_return_types(return_state.position,
-                                                              expected_returns.singular_name,
-                                                              return_value.singular_name,
-                                                              report=self.report))
+                returned = self.find_variable_scope("*return")
+                state = self.load_variable("*return", call_position) if returned.in_scope else None
+                return_value = state.type if state else NoneType()
+                if expected_returns is None:
+                    return return_value
+                if state and not is_subtype(return_value, expected_returns):
+                    self._issue(multiple_return_types(state.position, expected_returns.singular_name,
+                                                      return_value.singular_name, report=self.report))
+                elif check_implicit_return and (state is None or state.set == 'maybe'):
+                    # TIFA revisits the body at each call, but fall-through is a property of the definition.
+                    check_implicit_return = False
+                    is_generator = _contains_node(node.body, (ast.Yield, ast.YieldFrom),
+                                                  (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef))
+                    if not is_generator and not _block_exits(node.body):
+                        self._issue(multiple_return_types(position, expected_returns.singular_name,
+                                                          "None", implicit=True, report=self.report))
             return return_value
         return definition
 
