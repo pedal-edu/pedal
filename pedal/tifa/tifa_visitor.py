@@ -202,7 +202,7 @@ class Tifa(TifaCore, ast.NodeVisitor):
         return leading, starred, trailing
 
     # TODO: Properly handle assignments with subscripts
-    def assign_target(self, target, target_type, operation=None, store_with_read=False):
+    def assign_target(self, target, target_type, operation=None, store_with_read=False, has_value=True):
         """
         Assign the type to the target, handling all kinds of assignment
         statements, including Names, Tuples/Lists, Subscripts, and
@@ -213,6 +213,7 @@ class Tifa(TifaCore, ast.NodeVisitor):
             target_type (Type): The new TIFA type.
             operation (None | ast.op): The AugAssign operation, if there is one
             store_with_read: Whether to store the variable as a read variable, or just a write variable.
+            has_value: False for an annotation without an assignment.
 
         Returns:
 
@@ -226,9 +227,11 @@ class Tifa(TifaCore, ast.NodeVisitor):
             else:
                 new_target_type = target_type
             if store_with_read:
-                self.store_read_variable(target.id, new_target_type)
+                state = self.store_read_variable(target.id, new_target_type)
             else:
-                self.store_variable(target.id, new_target_type)
+                state = self.store_variable(target.id, new_target_type)
+            if has_value:
+                self.analysis.assignments[state] = self.locate(target)
         elif isinstance(target, (ast.Tuple, ast.List)):
             original_type = self.visit(target)
             leading, starred, trailing = self.break_starred(target.elts)
@@ -307,7 +310,8 @@ class Tifa(TifaCore, ast.NodeVisitor):
             self.visit(value)
             # self.assign_target(target, self.visit(value))
         # Make local variable either way
-        self.assign_target(target, annotation_type, store_with_read=was_class_attribute)
+        self.assign_target(target, annotation_type, store_with_read=was_class_attribute,
+                           has_value=value is not None)
 
     def visit_Assign(self, node):
         """
@@ -324,6 +328,12 @@ class Tifa(TifaCore, ast.NodeVisitor):
         # Apply value to all targets
         for target in node.targets:
             self.assign_target(target, value_type)
+
+    def visit_NamedExpr(self, node):
+        """A walrus expression both binds a name and yields the assigned value."""
+        value_type = self.visit(node.value)
+        self.assign_target(node.target, value_type)
+        return value_type
 
     def visit_AugAssign(self, node):
         """

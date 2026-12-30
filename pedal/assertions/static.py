@@ -20,7 +20,7 @@ from pedal.core.feedback import CompositeFeedbackFunction, Feedback, FeedbackRes
 from pedal.core.location import Location
 from pedal.core.report import MAIN_REPORT
 from pedal.core.commands import compliment as core_compliment, give_partial, explain, gently
-from pedal.tifa.commands import tifa_type_check
+from pedal.tifa.commands import tifa_analysis, tifa_type_check
 from pedal.types.normalize import normalize_type
 from pedal.types.new_types import is_subtype
 from pedal.utilities.ast_tools import AST_NODE_NAMES
@@ -437,6 +437,29 @@ class prevent_import(PreventAssertionFeedback):
         name = self.fields['name']
         ast = self.fields['root']
         return has_import(ast, name)
+
+
+class ensure_never_overwritten(AssertionFeedback):
+    """Check that a top-level variable is assigned at most once per TIFA path."""
+
+    title = "Variable Reassigned"
+    message_template = ("You assigned a new value to {name_message} on line {location.line}. "
+                        "You may only assign to this variable once.")
+
+    def __init__(self, name, **kwargs):
+        report = kwargs.get('report', MAIN_REPORT)
+        self.specifier = name
+        fields = kwargs.setdefault('fields', {})
+        fields.update(name=name, name_message=report.format.name(name))
+        super().__init__(**kwargs)
+
+    def condition(self):
+        analysis = tifa_analysis(report=self.report)
+        location = analysis.find_reassignment(self.fields['name'])
+        if location is not None:
+            self.update_location(location)
+            return True
+        return False
 
 
 class ensure_documented_functions(AssertionFeedback):

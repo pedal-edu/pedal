@@ -48,6 +48,8 @@ class TifaAnalysis:
         top_level_variables (dict): Maps variable names to their calculated
             types.
         node_types (dict): Maps AST nodes to their TIFA-calculated type.
+        assignments (dict): Maps states created by name assignments to their
+            target locations, excluding stores caused by mutation.
     """
     def __init__(self):
         self.success = True
@@ -56,6 +58,28 @@ class TifaAnalysis:
         self.top_level_variables = {}
         self.issues = {}
         self.node_types = {}
+        self.assignments = {}
+
+    def find_reassignment(self, name):
+        """Find a second assignment along one path to a top-level variable."""
+        if name not in self.top_level_variables:
+            return None
+        # Follow each branch independently. Shared history after a merge
+        # only needs to be checked once per assignment status.
+        pending = [(self.top_level_variables[name], None)]
+        seen = set()
+        while pending:
+            state, later = pending.pop()
+            key = (state, later is not None)
+            if key in seen:
+                continue
+            seen.add(key)
+            if state in self.assignments:
+                if later is not None:
+                    return later
+                later = self.assignments[state]
+            pending.extend((previous, later) for previous in state.trace)
+        return None
 
     def fail(self, error):
         """ Called when this analysis failed. """
