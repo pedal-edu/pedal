@@ -149,7 +149,6 @@ def describe_data(given, with_x=False):
     if given['type'] == 'hist':
         return given['values']
     elif given['type'] == 'line' and not with_x:
-        # TODO: Might need to know if we describe the x-axis too..?
         return given['y']
     else:
         return [given['x'], given['y']]
@@ -185,7 +184,7 @@ class BadGraphFeedback(FeedbackResponse):
         fields['plt_type'] = plt_type
         fields['expected'] = expected
         fields['actual'] = actual
-        fields['diff_message'] = get_diff(expected, actual, report.format)
+        fields['diff_message'] = kwargs.pop('axis_message', '') + get_diff(expected, actual, report.format)
         fields['context'] = context
         if is_sandbox_result(context):
             context_id = context._actual_context_id
@@ -242,27 +241,32 @@ def assert_plot(plt_type, data, context=None, special_comparison=None, **kwargs)
     data_found = False
     plots = get_sandbox(report=report).modules.plotting.plots
     appropriate_plots = []
+    expects_axes = plt_type == 'line' and bool(data) and isinstance(data[0], (tuple, list))
+    axis_message = ''
     for graph in plots:
         for a_plot in graph['data']:
             data_found_here = compare_data(plt_type, data, a_plot, special_comparison=special_comparison)
-            expected_two_lists = isinstance(data, (tuple, list))
-            had_x_values = 'x' in a_plot
             if a_plot['type'] == plt_type and data_found_here:
                 return False
             if a_plot['type'] == plt_type:
                 type_found = True
-                appropriate_plots.append(describe_data(a_plot, not expected_two_lists))
-                incompatible_plot_amounts = had_x_values and not expected_two_lists
+                # The plotting mock supplies x values even for plot(y).
+                # Show both axes if omitting x could hide the mismatch.
+                show_x = expects_axes
+                if (plt_type == 'line' and not expects_axes and
+                        (not isinstance(a_plot['x'], list) or a_plot['x'] != list(range(len(a_plot['y']))))):
+                    show_x = True
+                    axis_message = "\nI expected just y values, but found custom x values too."
+                appropriate_plots.append(describe_data(a_plot, show_x))
             if data_found_here:
                 data_found = data_found_here
     # Figure out what kind of mistake was made.
     plt_type = GRAPH_TYPES.get(plt_type, plt_type)
     if type_found and data_found:
         return other_plt(plt_type, data, data_found)
-    elif plt_type == 'line' and type_found and not data_found and incompatible_plot_amounts:
-        return wrong_plt_data(plt_type, data, appropriate_plots, context=context)
     elif type_found:
-        return wrong_plt_data(plt_type, data, appropriate_plots, context=context)
+        return wrong_plt_data(plt_type, data, appropriate_plots, context=context,
+                              axis_message=axis_message, report=report)
     elif data_found:
         return wrong_plt_type(plt_type, data, data_found)
     else:

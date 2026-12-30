@@ -60,16 +60,32 @@ class TestPlots(ExecutionTestCase):
                                "But instead, the data was:\n"
                                "    [4, 5, 6]")
 
-    @unittest.skip("Currently broken!")
     def test_check_for_xy_plot(self):
         with Execution(code_xy_plot_wrong) as e:
             assert_plot('line', [4, 5, 6])
         self.assertFeedback(e, "Plot Data Incorrect\n"
                                "You have created a line plot, but it does not have the right data.\n"
+                               "I expected just y values, but found custom x values too.\n"
                                "I expected the data to be:\n"
                                "    [4, 5, 6]\n"
                                "But instead, the data was:\n"
                                "    [[1, 2, 3], [4, 5, 6]]")
+
+    def test_explicit_axes_show_incorrect_x_values(self):
+        with Execution(code_xy_plot_wrong):
+            feedback = assert_plot('plot', [[0, 1, 2], [4, 5, 6]])
+            self.assertIn("[[1, 2, 3], [4, 5, 6]]", feedback.message)
+            self.assertNotIn("just y values", feedback.message)
+
+    def test_equivalent_default_axis_matches(self):
+        with Execution(code_xy_plot_wrong.replace("[1,2,3]", "[0,1,2]")):
+            self.assertFalse(assert_plot('line', [4, 5, 6]))
+
+    def test_mixed_line_plot_axes(self):
+        with Execution(code_xy_plot_wrong.replace("plt.show()", "plt.plot([7,8,9])\nplt.show()")):
+            feedback = assert_plot('line', [4, 5, 6])
+            self.assertEqual(feedback.fields['actual'], [[[1, 2, 3], [4, 5, 6]], [7, 8, 9]])
+            self.assertFalse(assert_plot('line', [7, 8, 9]))
 
     def test_assert_plot_wrong_type_of_plot(self):
         student_code = dedent('''
