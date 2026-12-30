@@ -9,6 +9,37 @@ from tests.execution_helper import Execution, ExecutionTestCase, SUCCESS_MESSAGE
 
 
 class TestAssertions(ExecutionTestCase):
+    def test_never_overwritten_after_read(self):
+        with Execution('limit = 1\nprint(limit)\nlimit = 2\nprint(limit)', run_student=False) as e:
+            feedback = ensure_never_overwritten('limit')
+            self.assertTrue(feedback)
+            self.assertEqual(feedback.specifier, 'limit')
+            self.assertEqual(feedback.location.line, 3)
+        self.assertFeedback(e, "Variable Reassigned\nYou assigned a new value to limit on line 3. "
+                               "You may only assign to this variable once.")
+
+    def test_never_overwritten_separate_paths(self):
+        with Execution('if True:\n    x = 1\nelse:\n    x = 2\nprint(x)', run_student=False):
+            self.assertFalse(ensure_never_overwritten('x'))
+        with Execution('if True:\n    x = 1\nelse:\n    x = 2\nx = 3', run_student=False):
+            self.assertEqual(ensure_never_overwritten('x').location.line, 5)
+        with Execution('x = 1\nif True:\n    x = 2\nprint(x)', run_student=False):
+            self.assertEqual(ensure_never_overwritten('x').location.line, 3)
+
+    def test_never_overwritten_bindings(self):
+        for assignment in ('x += 2', 'x, y = 2, 3', 'x: int = 2', 'y = x = 3', '(x := 2)'):
+            with self.subTest(assignment=assignment):
+                with Execution('x = 1\n' + assignment, run_student=False, run_tifa=False):
+                    self.assertTrue(ensure_never_overwritten('x'))
+                    self.assertFalse(ensure_never_overwritten('y'))
+
+    def test_never_overwritten_ignores_non_assignments(self):
+        for code in ('x = []\nx.append(1)\nx[0] = 2', 'x: int\nx = 2',
+                     'x = 1\ndef f():\n    x = 2\n    return x\nf()', 'print(0)'):
+            with self.subTest(code=code):
+                with Execution(code, run_student=False):
+                    self.assertFalse(ensure_never_overwritten('x'))
+
     def test_prevent_function_usage(self):
         with Execution('sum([1,2,3])') as e:
             f = prevent_function_call('sum')

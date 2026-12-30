@@ -268,6 +268,23 @@ Static Assertions
 
     .. feedback_function:: pedal.assertions.static.prevent_import
 
+.. function:: ensure_never_overwritten(name: str) -> pedal.core.feedback.Feedback
+
+    Check that a top-level variable is assigned at most once along each
+    path analyzed by TIFA. For example, assigning a value in each arm
+    of an ``if``/``else`` is fine. Assigning a new value after the branches
+    join triggers feedback, even if the first value was read.
+
+    Mutating a collection, such as with ``items.append(1)``, does not
+    reassign the name. A missing name also passes this check.
+    This static check does not count repeated loop iterations.
+
+    ::
+
+        ensure_never_overwritten("starting_balance")
+
+    .. feedback_function:: pedal.assertions.static.ensure_never_overwritten
+
 .. function:: ensure_documented_functions(root=None) -> Feedback
 
     Confirms that all functions are documented, generating feedback if they are not.
