@@ -1,8 +1,8 @@
 import ast
-import dataclasses
 import datetime
 
 from pedal.core.feedback import Feedback
+from pedal.core.final_feedback import FinalFeedback
 from pedal.sandbox.result import is_sandbox_result
 from pedal.types import new_types
 
@@ -32,11 +32,13 @@ class PedalJSONEncoder(JSONEncoder):
             return super().iterencode(o, _one_shot)
 
     def default(self, obj):
-        if hasattr(obj, 'to_json'):
+        if not isinstance(obj, type) and callable(getattr(obj, 'to_json', None)):
             return obj.to_json()
         if isinstance(obj, (datetime.datetime, datetime.date, datetime.time)):
             return obj.isoformat()
         elif isinstance(obj, datetime.timedelta):
+            if obj.days:
+                return str(obj)
             return (datetime.datetime.min + obj).time().isoformat()
         elif isinstance(obj, new_types.Type):
             return str(obj)
@@ -49,13 +51,34 @@ class PedalJSONEncoder(JSONEncoder):
 
 
 def clean_json(obj):
-    if is_sandbox_result(obj):
-        return clean_json(obj._actual_value)
-    elif isinstance(obj, Feedback):
-        return clean_json(obj.to_json())
-    if isinstance(obj, dict):
-        return {clean_json(key): clean_json(value) for key, value in obj.items()}
-    elif isinstance(obj, (set, list, tuple)):
-        return [clean_json(value) for value in obj]
-    else:
-        return obj
+    """Normalize objects for JSON, truncating only references to ancestors."""
+    active = set()
+    encoder = PedalJSONEncoder()
+    primitives = (str, int, float, bool, type(None))
+
+    def clean(value):
+        if type(value) in primitives:
+            return value
+        marker = id(value)
+        if marker in active:
+            return '<recursive>'
+        active.add(marker)
+        try:
+            if is_sandbox_result(value):
+                return clean(value._actual_value)
+            if isinstance(value, primitives):
+                return value
+            if isinstance(value, Feedback):
+                return clean(value._json_data())
+            if isinstance(value, FinalFeedback):
+                return clean(value._json_data(clean))
+            if isinstance(value, dict):
+                return {key if isinstance(key, primitives) else repr(key): clean(item)
+                        for key, item in value.items()}
+            if isinstance(value, (set, frozenset, list, tuple)):
+                return [clean(item) for item in value]
+            return clean(encoder.default(value))
+        finally:
+            active.remove(marker)
+
+    return clean(obj)

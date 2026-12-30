@@ -214,11 +214,22 @@ class FinalFeedback:
                                                              message=self.message)
 
     def to_json(self) -> dict:
-        """
+        """Export the same fields as the feedback selected during resolution."""
+        from pedal.resolvers.export import clean_json
+        return clean_json(self)
 
-        Returns:
-
-        """
+    def _json_data(self, clean):
+        data = self.data
+        location = data.get('location') if data else None
+        if self.used and self.used[0].fields is data:
+            selected = clean(self.used[0])
+            # A field can itself refer to the result being resolved.
+            if isinstance(selected, dict):
+                data = selected['fields']
+                location = selected['location'] or data.get('location')
+            else:
+                data = selected
+                location = None
         return {
             'correct': self.correct,
             'success': self.correct,
@@ -228,9 +239,9 @@ class FinalFeedback:
             'label': self.label,
             'title': self.title,
             'message': self.message,
-            'data': self.data,
+            'data': data,
             'hide_correctness': self.hide_correctness,
-            'location': self.data.get('location', None) if self.data else None
+            'location': location
         }
 
     def copy(self):

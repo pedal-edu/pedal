@@ -470,18 +470,17 @@ class Feedback:
         self.fields['location'] = location
 
     def _fields_to_json(self):
-        if self.safe_field_names is not None:
-            result = {}
-            converters = self.safe_field_converters or {}
-            for key in self.safe_field_names:
-                if key in self.fields:
-                    value = self.fields[key]
-                    if key in converters:
-                        value = converters[key](value)
-                    result[key] = value
-        return self.fields.copy()
+        names = self.fields if self.safe_field_names is None else self.safe_field_names
+        converters = self.safe_field_converters or {}
+        return {key: converters[key](self.fields[key]) if key in converters else self.fields[key]
+                for key in names if key in self.fields}
 
     def to_json(self):
+        """Build a JSON-compatible snapshot without changing the live feedback."""
+        from pedal.resolvers.export import clean_json
+        return clean_json(self)
+
+    def _json_data(self):
         return {
             'correct': self.correct,
             'score': self.score,
